@@ -1,0 +1,7 @@
+.git
+.aider*
+__pycache__/
+*.pyc
+.env
+path/
+student-grade-manager/
