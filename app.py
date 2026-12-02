@@ -1,261 +1,68 @@
-from flask import Flask, render_template_string, request
+import uuid
+from flask import Flask, request, redirect, url_for, render_template_string
+from grades import calculate_average, get_highest_grade, is_valid_grade, get_status
 
 app = Flask(__name__)
-
-# List to store student records
 students = []
 
-# Route to display the form
-@app.route('/')
+PAGE = """<!doctype html>
+<html><head><meta charset="utf-8"><title>Student Grade Manager</title>
+<style>body{font-family:sans-serif;max-width:700px;margin:40px auto}
+table{width:100%;border-collapse:collapse}td,th{border:1px solid #ccc;padding:6px}
+.error{color:red}</style></head><body>
+<h1>Student Grade Manager</h1>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<form method="post" action="{{ url_for('add_student') }}">
+  <input name="name" placeholder="Name" required>
+  <input name="grade" placeholder="Grade 0-100" required>
+  <button type="submit">Add</button>
+</form>
+<h2>Statistics</h2>
+<p>Students: {{ count }} | Average: {{ "%.2f"|format(average) }} |
+Highest: {{ highest }} | Passed: {{ passed }} | Failed: {{ failed }}</p>
+<table><tr><th>Name</th><th>Grade</th><th>Status</th><th></th></tr>
+{% for s in students %}
+<tr><td>{{ s.name }}</td><td>{{ s.grade }}</td><td>{{ s.status }}</td>
+<td><form method="post" action="{{ url_for('delete_student', student_id=s.id) }}">
+<button type="submit">Delete</button></form></td></tr>
+{% endfor %}
+</table></body></html>"""
+
+
+def render(error=None):
+    grades = [s["grade"] for s in students]
+    rows = [dict(s, status=get_status(s["grade"])) for s in students]
+    passed = sum(1 for g in grades if get_status(g) == "Passed")
+    return render_template_string(
+        PAGE, students=rows, error=error, count=len(students),
+        average=calculate_average(grades), highest=get_highest_grade(grades),
+        passed=passed, failed=len(grades) - passed,
+    )
+
+
+@app.route("/")
 def index():
-    return render_template_string('''
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>Student Records</title>
-    </head>
-    <body>
-        <h1>Enter Student Records</h1>
-        <form method="post">
-            <label for="name">Name:</label>
-            <input type="text" id="name" name="name"><br><br>
-            <label for="grade">Grade:</label>
-            <input type="number" id="grade" name="grade"><br><br>
-            <button type="submit">Submit</button>
-        </form>
-    </body>
-    </html>
-    ''')
+    return render()
 
-# Route to handle form submission
-@app.route('/submit', methods=['POST'])
-def submit():
-    name = request.form['name']
-    grade = int(request.form['grade'])
-    if not name or not grade:
-        return render_template_string('''
-        <!DOCTYPE html>
-        <html lang="en">
-        <head>
-            <meta charset="UTF-8">
-            <meta name="viewport" content="width=device-width, initial-scale=1.0">
-            <title>Student Records</title>
-        </head>
-        <body>
-            <h1>Enter Student Records</h1>
-            <form method="post">
-                <label for="name">Name:</label>
-                <input type="text" id="name" name="name"><br><br>
-                <label for="grade">Grade:</label>
-                <input type="number" id="grade" name="grade"><br><br>
-                <button type="submit">Submit</button>
-            </form>
-            <p>Error: Name and grade must be non-empty.</p>
-        </body>
-        </html>
-        ''')
-    students.append({'id': len(students) + 1, 'name': name, 'grade': grade})
-    return render_template_string('''
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>Student Records</title>
-    </head>
-    <body>
-        <h1>Student Records</h1>
-        <table border="1">
-            <tr>
-                <th>ID</th>
-                <th>Name</th>
-                <th>Grade</th>
-                <th>Delete</th>
-            </tr>
-            {% for student in students %}
-            <tr>
-                <td>{{ student.id }}</td>
-                <td>{{ student.name }}</td>
-                <td>{{ student.grade }}</td>
-                <td><a href="/delete/{{ student.id }}">Delete</a></td>
-            </tr>
-            {% endfor %}
-        </table>
-        <p><a href="/">Add another student</a></p>
-    </body>
-    </html>
-    ''', students=students)
 
-# Route to delete a student
-@app.route('/delete/<int:id>')
-def delete_student(id):
-    global students
-    students = [student for student in students if student['id'] != id]
-    return render_template_string('''
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>Student Records</title>
-    </head>
-    <body>
-        <h1>Student Records</h1>
-        <table border="1">
-            <tr>
-                <th>ID</th>
-                <th>Name</th>
-                <th>Grade</th>
-                <th>Delete</th>
-            </tr>
-            {% for student in students %}
-            <tr>
-                <td>{{ student.id }}</td>
-                <td>{{ student.name }}</td>
-                <td>{{ student.grade }}</td>
-                <td><a href="/delete/{{ student.id }}">Delete</a></td>
-            </tr>
-            {% endfor %}
-        </table>
-        <p><a href="/">Add another student</a></p>
-    </body>
-    </html>
-    ''', students=students)
+@app.route("/add", methods=["POST"])
+def add_student():
+    name = request.form.get("name", "").strip()
+    try:
+        grade = int(request.form.get("grade", "").strip())
+    except ValueError:
+        grade = None
+    if not name or grade is None or not is_valid_grade(grade):
+        return render("Enter a name and a whole-number grade from 0 to 100."), 400
+    students.append({"id": uuid.uuid4().hex, "name": name, "grade": grade})
+    return redirect(url_for("index"))
 
-# Route to calculate average grade
-@app.route('/average_grade')
-def average_grade():
-    if not students:
-        return render_template_string('''
-        <!DOCTYPE html>
-        <html lang="en">
-        <head>
-            <meta charset="UTF-8">
-            <meta name="viewport" content="width=device-width, initial-scale=1.0">
-            <title>Student Records</title>
-        </head>
-        <body>
-            <h1>Student Records</h1>
-            <table border="1">
-                <tr>
-                    <th>ID</th>
-                    <th>Name</th>
-                    <th>Grade</th>
-                    <th>Delete</th>
-                </tr>
-                {% for student in students %}
-                <tr>
-                    <td>{{ student.id }}</td>
-                    <td>{{ student.name }}</td>
-                    <td>{{ student.grade }}</td>
-                    <td><a href="/delete/{{ student.id }}">Delete</a></td>
-                </tr>
-                {% endfor %}
-            </table>
-            <p>No students registered.</p>
-        </body>
-        </html>
-        ''')
-    total_grade = sum(student['grade'] for student in students)
-    average_grade = total_grade / len(students)
-    return render_template_string('''
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>Student Records</title>
-    </head>
-    <body>
-        <h1>Student Records</h1>
-        <table border="1">
-            <tr>
-                <th>ID</th>
-                <th>Name</th>
-                <th>Grade</th>
-                <th>Delete</th>
-            </tr>
-            {% for student in students %}
-            <tr>
-                <td>{{ student.id }}</td>
-                <td>{{ student.name }}</td>
-                <td>{{ student.grade }}</td>
-                <td><a href="/delete/{{ student.id }}">Delete</a></td>
-            </tr>
-            {% endfor %}
-        </table>
-        <p>Average grade: {{ average_grade }}</p>
-    </body>
-    </html>
-    ''', average_grade=average_grade)
 
-# Route to find student with highest grade
-@app.route('/highest_grade')
-def highest_grade():
-    if not students:
-        return render_template_string('''
-        <!DOCTYPE html>
-        <html lang="en">
-        <head>
-            <meta charset="UTF-8">
-            <meta name="viewport" content="width=device-width, initial-scale=1.0">
-            <title>Student Records</title>
-        </head>
-        <body>
-            <h1>Student Records</h1>
-            <table border="1">
-                <tr>
-                    <th>ID</th>
-                    <th>Name</th>
-                    <th>Grade</th>
-                    <th>Delete</th>
-                </tr>
-                {% for student in students %}
-                <tr>
-                    <td>{{ student.id }}</td>
-                    <td>{{ student.name }}</td>
-                    <td>{{ student.grade }}</td>
-                    <td><a href="/delete/{{ student.id }}">Delete</a></td>
-                </tr>
-                {% endfor %}
-            </table>
-            <p>No students registered.</p>
-        </body>
-        </html>
-        ''')
-    highest_grade = max(student['grade'] for student in students)
-    return render_template_string('''
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>Student Records</title>
-    </head>
-    <body>
-        <h1>Student Records</h1>
-        <table border="1">
-            <tr>
-                <th>ID</th>
-                <th>Name</th>
-                <th>Grade</th>
-                <th>Delete</th>
-            </tr>
-            {% for student in students %}
-            <tr>
-                <td>{{ student.id }}</td>
-                <td>{{ student.name }}</td>
-                <td>{{ student.grade }}</td>
-                <td><a href="/delete/{{ student.id }}">Delete</a></td>
-            </tr>
-            {% endfor %}
-        </table>
-        <p>Student with highest grade: {{ highest_grade }}</p>
-    </body>
-    </html>
-    ''', highest_grade=highest_grade)
+@app.route("/delete/<student_id>", methods=["POST"])
+def delete_student(student_id):
+    students[:] = [s for s in students if s["id"] != student_id]
+    return redirect(url_for("index"))
 
-if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5000)
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5000)
