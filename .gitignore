@@ -1,5 +1,6 @@
-.aider.chat.history.md .aider.input.history
-__pycache__/
-.env
-.pytest_cache/
 .aider*
+__pycache__/
+.pytest_cache/
+.env
+knowledge.json
+rag_context.md
